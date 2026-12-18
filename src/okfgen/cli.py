@@ -1,7 +1,8 @@
 from pathlib import Path
 
 import typer
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
+from okfgen.validation import validate_bundle
 
 from okfgen.extractors.sqlite import SQLiteExtractor
 from okfgen.writer import OKFWriter
@@ -14,7 +15,11 @@ app = typer.Typer(
 
 def _version_callback(value: bool):
     if value:
-        typer.echo(version("okfgen"))
+        try:
+            typer.echo(version("okfgen"))
+        except PackageNotFoundError:
+            from okfgen import __version__
+            typer.echo(__version__)
         raise typer.Exit()
 
 
@@ -90,6 +95,17 @@ def sqlite(
         f"OKF bundle written to {output}",
         fg=typer.colors.GREEN,
     )
+
+
+@app.command()
+def validate(bundle: Path = typer.Argument(..., help="Existing OKF v0.3 bundle directory.")):
+    """Validate structural OKF conformance (not factual accuracy or attestation)."""
+    findings = validate_bundle(bundle)
+    for path, error in findings:
+        typer.echo(f"ERROR {path}: {error}")
+    if findings:
+        raise typer.Exit(code=1)
+    typer.echo("OKF v0.3 structural checks passed.")
 
 
 if __name__ == "__main__":

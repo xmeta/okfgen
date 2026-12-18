@@ -1,6 +1,6 @@
 # okfgen
 
-Generate Open Knowledge Format (OKF) bundles from relational databases.
+Generate **Open Knowledge Format v0.3** knowledge bundles from SQLite databases.
 
 `okfgen` extracts metadata from databases and converts it into a navigable Markdown knowledge bundle suitable for:
 
@@ -39,7 +39,7 @@ Planned support:
 
 # Installation
 
-## From PyPI
+## From source
 
 ```bash
 pip install okfgen
@@ -48,7 +48,7 @@ pip install okfgen
 ## From source
 
 ```bash
-git clone https://github.com/yourname/okfgen.git
+git clone https://github.com/xmeta/okfgen.git
 
 cd okfgen
 
@@ -149,7 +149,7 @@ type: Table
 database_type: SQLite
 title: orders
 resource: file:///example.db#orders
-timestamp: 2026-06-16T00:00:00+00:00
+generated: {by: "process:okfgen", at: "2026-12-18T00:00:00Z"}
 ---
 
 Part of [example](../databases/example-a1b2c3d4.md).
@@ -417,3 +417,7 @@ MIT License.
 # Acknowledgements
 
 Inspired by the Open Knowledge Format (OKF) initiative and the broader effort to make structured knowledge accessible to both humans and AI systems.
+
+## OKF v0.3 compatibility
+
+Generated concepts include a `generated` event and a `sources` provenance entry for the SQLite schema. No `verified` event is fabricated; schema extraction is not independent verification. Root metadata is preserved with `--overwrite`. Use `okfgen validate knowledge` for structural checks. Full trust-tier evaluation, attestation execution and other database engines are not implemented. The filename hash distinguishes colliding normalized names.
