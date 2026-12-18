@@ -44,7 +44,7 @@ class SQLiteExtractor:
         self.include_views = include_views
 
     def extract(self) -> Database:
-        conn = sqlite3.connect(self.sqlite_path)
+        conn = sqlite3.connect(Path(self.sqlite_path).resolve().as_uri() + "?mode=ro", uri=True)
 
         try:
             conn.row_factory = sqlite3.Row
@@ -132,7 +132,7 @@ class SQLiteExtractor:
                 Column(
                     name=row["name"],
                     type=row["type"] or "",
-                    nullable=not bool(row["notnull"]),
+                    nullable=not bool(row["notnull"]) and not bool(row["pk"]),
                     primary_key=bool(row["pk"]),
                     default=row["dflt_value"],
                 )
