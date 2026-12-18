@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 import yaml
 
@@ -21,21 +22,68 @@ class OKFWriter:
         self.include_sql = include_sql
 
     def _timestamp(self) -> str:
-        return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+    def _safe_path(self, path: Path):
+        if not path.resolve().is_relative_to(self.root.resolve()):
+            raise ValueError(f"output path escapes bundle: {path}")
+        return path
+
+    def _read_frontmatter(self, path: Path):
+        if not path.exists():
+            return {}, ""
+        content = path.read_text(encoding="utf-8")
+        if not content.startswith("---\n"):
+            return {}, content
+        lines = content.splitlines(keepends=True)
+        try:
+            end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+            fields = yaml.safe_load("".join(lines[1:end]))
+            if not isinstance(fields, dict):
+                raise ValueError(f"non-mapping YAML in {path}")
+            return fields, "".join(lines[end + 1:]).lstrip("\n")
+        except (StopIteration, yaml.YAMLError) as exc:
+            raise ValueError(f"cannot safely parse existing frontmatter: {path}") from exc
 
     def _write_markdown(self, path: Path, frontmatter: dict, body: str):
-        content = (
-            "---\n"
-            + yaml.safe_dump(frontmatter, allow_unicode=True, sort_keys=False)
-            + "---\n\n"
-            + body
-        )
-        if self.overwrite or not path.exists():
-            path.write_text(content, encoding="utf-8")
+        self._safe_path(path)
+        if path.exists() and not self.overwrite:
+            return
+        existing, old_body = self._read_frontmatter(path)
+        updated = dict(existing)
+        updated.update(frontmatter)
+        updated.pop("timestamp", None)
+        for key in ("verified", "status", "superseded_by", "stale_after"):
+            if key in existing:
+                updated[key] = existing[key]
+        if (existing and body.rstrip() == old_body.rstrip()
+            and {k:v for k,v in updated.items() if k != "generated"} ==
+                {k:v for k,v in existing.items() if k not in ("generated", "timestamp")}
+            and isinstance(existing.get("generated"), dict)):
+            updated["generated"] = existing["generated"]
+        else:
+            updated["generated"] = {"by": "process:okfgen", "at": self._timestamp()}
+        content = "---\n" + yaml.safe_dump(updated, allow_unicode=True, sort_keys=False) + "---\n\n" + body.rstrip() + "\n"
+        self._write_raw(path, content)
 
     def _write_raw(self, path: Path, content: str):
+        self._safe_path(path)
         if path.exists() and not self.overwrite:
-            raise FileExistsError(f"{path} already exists")
+            return
+        if path == self.root / "index.md" and path.exists() and self.overwrite:
+            old, _ = self._read_frontmatter(path)
+            if old:
+                lines = content.splitlines(keepends=True)
+                try:
+                    end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+                except StopIteration:
+                    raise ValueError("root index generated without expected frontmatter")
+                merged = dict(old)
+                merged["okf_version"] = "0.3"
+                content = "---\n" + yaml.safe_dump(merged, allow_unicode=True, sort_keys=False) + "---\n" + "".join(lines[end + 1:])
+        if path.exists() and path.read_text(encoding="utf-8") == content:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
 
     def write(self, database: Database):
@@ -53,6 +101,9 @@ class OKFWriter:
             for view in database.views
         }
 
+        for filenames in (table_files, view_files):
+            if len(set(filenames.values())) != len(filenames):
+                raise ValueError('filename collision; increase --hash-length')
         self._write_database(database, db_filename, table_files, view_files)
         self._write_tables(database, db_filename, table_files)
         self._write_views(database, db_filename, view_files)
@@ -65,6 +116,7 @@ class OKFWriter:
             self.root / "tables",
             self.root / "views",
         ]:
+            self._safe_path(directory)
             directory.mkdir(parents=True, exist_ok=True)
 
     def _write_database(self, database, db_filename, table_files, view_files):
@@ -73,7 +125,8 @@ class OKFWriter:
             "database_type": "SQLite",
             "title": database.name,
             "resource": Path(database.path).resolve().as_uri(),
-            "timestamp": self._timestamp(),
+            "description": "SQLite schema metadata extracted by okfgen.",
+            "sources": [{"id": "sqlite-catalog", "resource": Path(database.path).resolve().as_uri(), "title": "SQLite database schema catalog"}],
         }
 
         body = []
@@ -82,13 +135,13 @@ class OKFWriter:
             body.append("# Tables\n")
             for table in database.tables:
                 filename = table_files[table.name]
-                body.append(f"[{escape_md(table.name)}](../tables/{filename}.md)")
+                body.append(f"[{escape_md(table.name)}](../tables/{quote(filename)}.md)")
 
         if database.views:
             body.append("\n# Views\n")
             for view in database.views:
                 filename = view_files[view.name]
-                body.append(f"[{escape_md(view.name)}](../views/{filename}.md)")
+                body.append(f"[{escape_md(view.name)}](../views/{quote(filename)}.md)")
 
         self._write_markdown(
             self.root / "databases" / f"{db_filename}.md",
@@ -102,8 +155,9 @@ class OKFWriter:
                 "type": "Table",
                 "database_type": "SQLite",
                 "title": table.name,
-                "resource": f"{Path(database.path).resolve().as_uri()}#{table.name}",
-                "timestamp": self._timestamp(),
+                "resource": f"{Path(database.path).resolve().as_uri()}#{quote(table.name, safe='')}",
+                "description": "SQLite schema metadata extracted by okfgen.",
+                "sources": [{"id": "sqlite-catalog", "resource": Path(database.path).resolve().as_uri(), "title": "SQLite database schema catalog"}],
             }
 
             body = []
@@ -129,18 +183,18 @@ class OKFWriter:
             if table.foreign_keys:
                 body.append("\n# Relationships\n")
                 for fk in table.foreign_keys:
-                    target = table_files[fk.referenced_table]
+                    target = table_files.get(fk.referenced_table)
                     source_cols = ", ".join(f"`{escape_md(c)}`" for c in fk.columns)
                     target_cols = ", ".join(f"`{escape_md(c)}`" for c in fk.referenced_columns)
                     body.append(
                         f"- ({source_cols}) references "
                         f"[{escape_md(fk.referenced_table)}]"
-                        f"(../tables/{target}.md) ({target_cols})"
+                        f"(../tables/{quote(target)}.md) ({target_cols})" if target else f"- ({source_cols}) references {escape_md(fk.referenced_table)} ({target_cols})"
                     )
 
             body.append("\n# Examples\n")
             body.append("```sql")
-            body.append(f'SELECT *\nFROM "{table.name}"\nLIMIT 10;')
+            body.append(f'SELECT *\nFROM "{table.name.replace(chr(34), chr(34)*2)}"\nLIMIT 10;')
             body.append("```")
 
             filename = table_files[table.name]
@@ -156,8 +210,9 @@ class OKFWriter:
                 "type": "View",
                 "database_type": "SQLite",
                 "title": view.name,
-                "resource": f"{Path(database.path).resolve().as_uri()}#{view.name}",
-                "timestamp": self._timestamp(),
+                "resource": f"{Path(database.path).resolve().as_uri()}#{quote(view.name, safe='')}",
+                "description": "SQLite schema metadata extracted by okfgen.",
+            "sources": [{"id": "sqlite-catalog", "resource": Path(database.path).resolve().as_uri(), "title": "SQLite database schema catalog"}],
             }
 
             body = []
@@ -181,13 +236,12 @@ class OKFWriter:
         self._write_database_index(database, db_filename)
         self._write_table_index(database, table_files)
 
-        if database.views:
-            self._write_view_index(database, view_files)
+        self._write_view_index(database, view_files)
 
     def _write_root_index(self, database, view_files):
         body = [
             "---",
-            'okf_version: "0.1"',
+            'okf_version: "0.3"',
             "---",
             "",
             "# Knowledge Bundle",
@@ -204,7 +258,7 @@ class OKFWriter:
         body = [
             "# Databases",
             "",
-            f"- [{database.name}]({db_filename}.md)",
+            f"- [{database.name}]({quote(db_filename)}.md)",
         ]
         self._write_raw(self.root / "databases" / "index.md", "\n".join(body))
 
@@ -212,12 +266,12 @@ class OKFWriter:
         body = ["# Tables", ""]
         for table in database.tables:
             filename = table_files[table.name]
-            body.append(f"- [{table.name}]({filename}.md)")
+            body.append(f"- [{table.name}]({quote(filename)}.md)")
         self._write_raw(self.root / "tables" / "index.md", "\n".join(body))
 
     def _write_view_index(self, database, view_files):
         body = ["# Views", ""]
         for view in database.views:
             filename = view_files[view.name]
-            body.append(f"- [{view.name}]({filename}.md)")
+            body.append(f"- [{view.name}]({quote(filename)}.md)")
         self._write_raw(self.root / "views" / "index.md", "\n".join(body))
