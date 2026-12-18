@@ -39,7 +39,7 @@ Planned support:
 
 # Installation
 
-## From source
+## From PyPI (when published)
 
 ```bash
 pip install okfgen
@@ -421,3 +421,14 @@ Inspired by the Open Knowledge Format (OKF) initiative and the broader effort to
 ## OKF v0.3 compatibility
 
 Generated concepts include a `generated` event and a `sources` provenance entry for the SQLite schema. No `verified` event is fabricated; schema extraction is not independent verification. Root metadata is preserved with `--overwrite`. Use `okfgen validate knowledge` for structural checks. Full trust-tier evaluation, attestation execution and other database engines are not implemented. The filename hash distinguishes colliding normalized names.
+
+
+### uv quick start
+
+```bash
+uv sync --group dev
+uv run okfgen --version
+uv run okfgen sqlite sample.db knowledge
+uv run okfgen validate knowledge
+uv run pytest
+```
