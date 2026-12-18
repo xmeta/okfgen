@@ -22,7 +22,7 @@ class OKFWriter:
         self.include_sql = include_sql
 
     def _timestamp(self) -> str:
-        return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
     def _safe_path(self, path: Path):
         if not path.resolve().is_relative_to(self.root.resolve()):
@@ -157,7 +157,7 @@ class OKFWriter:
                 "title": table.name,
                 "resource": f"{Path(database.path).resolve().as_uri()}#{quote(table.name, safe='')}",
                 "description": "SQLite schema metadata extracted by okfgen.",
-            "sources": [{"id": "sqlite-catalog", "resource": Path(database.path).resolve().as_uri(), "title": "SQLite database schema catalog"}],
+                "sources": [{"id": "sqlite-catalog", "resource": Path(database.path).resolve().as_uri(), "title": "SQLite database schema catalog"}],
             }
 
             body = []
